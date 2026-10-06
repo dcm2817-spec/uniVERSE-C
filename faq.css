@@ -1,0 +1,115 @@
+/* ============================================================
+   uniVERSE — FAQ page
+   Built on the same tokens/identity as style.css
+   ============================================================ */
+
+.faq-hero {
+  max-width: 680px;
+  margin: 40px auto 24px;
+  padding: 0 24px;
+  text-align: left;
+}
+
+.faq-hero h1 {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(26px, 6vw, 36px);
+  color: var(--ink);
+  margin-bottom: 10px;
+  letter-spacing: -0.01em;
+}
+
+.faq-hero p {
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+
+.faq-list {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 24px 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.faq-item {
+  background: var(--card);
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  overflow: hidden;
+  position: relative;
+}
+
+.faq-item::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  background: var(--indigo);
+  transform: translate(5px, 5px);
+  z-index: -1;
+}
+
+.faq-question {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: none;
+  border: none;
+  padding: 18px 20px;
+  text-align: left;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.faq-icon {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--coral);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s ease;
+}
+
+.faq-item.is-open .faq-icon {
+  transform: rotate(45deg);
+}
+
+.faq-answer {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.25s ease;
+}
+
+.faq-item.is-open .faq-answer {
+  max-height: 400px;
+}
+
+.faq-answer p {
+  padding: 0 20px 20px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.faq-answer a {
+  color: var(--coral);
+  font-weight: 700;
+}
+
+@media (max-width: 480px) {
+  .faq-hero { margin: 28px auto 20px; padding: 0 18px; }
+  .faq-list { padding: 0 18px 48px; }
+}

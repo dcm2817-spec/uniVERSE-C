@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FAQ — uniVERSE</title>
+<meta name="description" content="Common questions about uniVERSE, answered straight.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="FAQ — uniVERSE">
+<meta property="og:description" content="Common questions about uniVERSE, answered straight.">
+<meta property="og:image" content="https://project-1-seven-self.vercel.app/og-image.png">
+<meta property="og:url" content="https://project-1-seven-self.vercel.app/faq">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="FAQ — uniVERSE">
+<meta name="twitter:description" content="Common questions about uniVERSE, answered straight.">
+<meta name="twitter:image" content="https://project-1-seven-self.vercel.app/og-image.png">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=Manrope:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="faq.css">
+</head>
+<body>
+
+<header class="site-header">
+  <a href="/" class="wordmark" aria-label="uniVERSE home">
+    <span class="u">u</span><span class="n">n</span><span class="i">i</span><span class="v-cap">V</span><span class="rest">ERSE</span>
+  </a>
+  <button class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <nav class="header-actions" id="header-actions">
+    <a href="/about" class="btn btn-ghost">About</a>
+    <a href="/blog" class="btn btn-ghost">Blog</a>
+    <a href="/login" class="btn btn-ghost">Log in</a>
+    <a href="/register" class="btn btn-primary">Register</a>
+  </nav>
+</header>
+
+<main>
+  <section class="faq-hero">
+    <h1>Questions, answered straight.</h1>
+    <p>No fluff. If something's not here, message me directly from the About page.</p>
+  </section>
+
+  <section class="faq-list" id="faq-list">
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>What is uniVERSE?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>A campus app for UNIBEN students — search past questions and course materials, get suggested to people in your own department, get auto-joined into groups based on your school and interests, and message people you're actually connected with. Built because the alternative is a graveyard of WhatsApp groups nobody can find anything in.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Is it free?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Yes. No paid tier exists right now. Register, use it, done.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Do I have to be at UNIBEN to use it?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>No — registration is open to over 80 Nigerian universities. UNIBEN is just where the current push and the density of real users is focused, since a network like this works best when it's strong in one place first rather than thin everywhere.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Who can see my posts and profile?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Other logged-in students can see your profile, your general feed posts, and posts in any group you both belong to. Your messages are private between you and the other person — nobody else, including me, can read them through the app.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>How does "AI suggested" matching work?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>When you open Connect, an AI looks at your department, level, and interests against other students at your school and ranks who's worth suggesting, with a short reason attached. It only recomputes about once a day per person — the rest of the time you're seeing a cached result, not a fresh AI call every time you open the tab.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Can I delete my account?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Yes, properly — Settings → Danger zone → Delete my account. It asks you to confirm twice on purpose, because it's permanent: your profile, materials you uploaded, messages, connections, everything tied to your account gets removed. Materials you uploaded that other people already downloaded stay up, just without your name attached.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Is my phone number and data safe?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Your data is protected by database-level rules, not just app-level checks — meaning even a direct attempt to query the database can't pull data you're not supposed to see. Your phone number itself is only ever shown to you, never displayed to other users anywhere in the app.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Someone's bothering me or posted something inappropriate. What do I do?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Two separate tools, use both if you need to. Report flags the post or person for me to review directly. Block stops them from messaging you and removes them from your Connect suggestions and connections lists entirely. Both are on every post and every profile card, usually behind a small "⋮" or "Report" button.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Who actually built this?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>One person — me, not a team, not a company. There's a full page about why on the <a href="/about">About page</a>, and my WhatsApp is right there too if you want to reach me directly.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question" type="button">
+        <span>Something's broken. Where do I report it?</span>
+        <span class="faq-icon">+</span>
+      </button>
+      <div class="faq-answer">
+        <p>Message me on WhatsApp from the About page. This is actively being built and things will break sometimes — telling me directly is faster than anything else I could set up.</p>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-box">
+    <div class="footer-meta">
+      <div class="footer-copyright">Copyright &copy; 2026 uniVERSE. All Rights Reserved.</div>
+      0808 473 4611<br>0915 741 0355
+    </div>
+    <div class="footer-social">
+      <a href="https://www.facebook.com/share/1PFbLoDEQh/" target="_blank" rel="noopener">Facebook</a>
+      <a href="https://discord.gg/kX32RCdds" target="_blank" rel="noopener">Discord</a>
+    </div>
+  </div>
+</footer>
+
+<script src="nav.js"></script>
+<script src="faq.js"></script>
+</body>
+</html>
