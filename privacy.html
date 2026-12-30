@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy — uniVERSE</title>
+<meta name="description" content="How uniVERSE collects, uses, and protects your data.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=Manrope:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="legal.css">
+</head>
+<body>
+
+<header class="site-header">
+  <a href="/" class="wordmark" aria-label="uniVERSE home">
+    <span class="u">u</span><span class="n">n</span><span class="i">i</span><span class="v-cap">V</span><span class="rest">ERSE</span>
+  </a>
+  <button class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <nav class="header-actions" id="header-actions">
+    <a href="/about" class="btn btn-ghost">About</a>
+    <a href="/blog" class="btn btn-ghost">Blog</a>
+    <a href="/login" class="btn btn-ghost">Log in</a>
+    <a href="/register" class="btn btn-primary">Register</a>
+  </nav>
+</header>
+
+<main class="legal-wrap">
+  <h1>Privacy Policy</h1>
+  <p class="legal-updated">Last updated: October 2026</p>
+
+  <p class="legal-notice">This is written in plain language on purpose. It isn't a law firm's boilerplate, and it hasn't been reviewed by a lawyer — if you're relying on this for something that needs formal legal certainty, get your own advice. What follows is an honest, specific description of what actually happens with your data on uniVERSE.</p>
+
+  <h2>What I collect</h2>
+  <p>When you register: your full name, phone number, school, and a password. Email is required too, since it's what makes password reset actually work.</p>
+  <p>Optionally, as you use the app: a profile photo, your faculty, department, and level, the interests you pick, and anything you write — posts, comments, messages, and materials you upload.</p>
+
+  <h2>What I don't collect</h2>
+  <p>Your phone number is never shown to other users anywhere in the app — it's only ever visible to you. I don't track you across other websites, and there's no advertising on uniVERSE, so there's no ad-tracking data being collected either.</p>
+
+  <h2>Where your data lives</h2>
+  <p>Everything is stored on Supabase, the database and infrastructure provider this app runs on. Access is controlled by database-level rules (not just checks in the app itself), meaning even a direct attempt to query the database can't pull data a rule doesn't explicitly allow.</p>
+
+  <h2>Who else sees it</h2>
+  <p>Other students on uniVERSE can see your profile, your posts, and posts in groups you share. Your direct messages are private between you and the other person.</p>
+  <p>Two pieces of your data are sent to a third party for processing: when you open Connect, parts of your profile and interests are sent to Anthropic's AI API to generate match suggestions. When you post something long enough to get an AI summary, that post's content is sent the same way. Neither of these shares your phone number, email, or password — only what's needed to do the matching or summarizing.</p>
+
+  <h2>Your control over your data</h2>
+  <p>You can edit your profile, change your email or password, and remove interests at any time. You can block anyone, which also hides you from each other everywhere in the app.</p>
+  <p>You can delete your account entirely — Settings → Danger zone → Delete my account. This is real deletion, not deactivation: your profile, uploaded materials, messages, and connections are permanently removed. One exception, deliberately: if you uploaded a study material that other students have already downloaded, the file itself stays up so it isn't pulled out from under people using it — it just stops being linked to your name.</p>
+
+  <h2>How long data is kept</h2>
+  <p>For as long as your account exists, or until you delete it. There's currently no automatic deletion of inactive accounts.</p>
+
+  <h2>Changes to this policy</h2>
+  <p>If this changes in a way that matters, I'll update the date at the top. Given this is a small, actively-developed project, treat this page as the current state of things rather than a fixed, permanent contract.</p>
+
+  <h2>Questions</h2>
+  <p>Message me directly — contact details are on the <a href="/about">About page</a>.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-box">
+    <div class="footer-meta">
+      <div class="footer-copyright">Copyright &copy; 2026 uniVERSE. All Rights Reserved.</div>
+      0808 473 4611<br>0915 741 0355
+    </div>
+    <div class="footer-social">
+      <a href="https://www.facebook.com/share/1PFbLoDEQh/" target="_blank" rel="noopener">Facebook</a>
+      <a href="https://discord.gg/kX32RCdds" target="_blank" rel="noopener">Discord</a>
+      <a href="/faq">FAQ</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </div>
+  </div>
+</footer>
+
+<script src="nav.js"></script>
+</body>
+</html>

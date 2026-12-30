@@ -251,6 +251,17 @@
 
 .feed-time { font-weight: 500; color: var(--ink-soft); }
 
+.ai-tldr {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--indigo);
+  background: #F0EDFA;
+  padding: 6px 10px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  display: inline-block;
+}
+
 .feed-text {
   font-size: 14.5px;
   color: var(--ink);
@@ -550,10 +561,35 @@
   color: var(--ink-soft);
 }
 
+.ai-match-reason {
+  font-size: 12px;
+  color: var(--indigo);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
 .btn-sm {
   padding: 8px 16px;
   font-size: 13px;
   flex-shrink: 0;
+}
+
+.btn-danger {
+  background: #fff;
+  color: var(--coral);
+  border: 2px solid var(--coral);
+  font-weight: 700;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.btn-danger:hover {
+  background: var(--coral);
+  color: #fff;
+}
+
+.danger-heading {
+  color: var(--coral) !important;
 }
 
 /* ---------- Profile ---------- */

@@ -263,7 +263,7 @@
   // Escape key, or the visible close (\u2715) all just call history.back() —
   // one popstate handler (registered once here, not per-render) does the
   // actual showing/hiding, keyed off location.hash.
-  const SUBVIEW_HASHES = ["#groups", "#group-detail", "#settings", "#downloads", "#connections", "#messages", "#message-thread"];
+  const SUBVIEW_HASHES = ["#groups", "#group-detail", "#settings", "#downloads", "#connections", "#connect", "#msg-thread"];
   let subviewPopHandler = null;
 
   // Cross-view bridge: tapping "Message" on a connection card (in the
@@ -318,10 +318,9 @@
       } else if (hash === "#connections") {
         mainEl.hidden = true;
         views.connections.el.hidden = false;
-      } else if (hash === "#messages" || hash === "#message-thread") {
+      } else if (hash === "#connect") {
         mainEl.hidden = true;
-        views.messages.el.hidden = false;
-        if (hash === "#messages" && views.messages.onShow) views.messages.onShow();
+        views.connect.el.hidden = false;
       } else {
         mainEl.hidden = false;
       }
@@ -340,7 +339,7 @@
   const renderers = {
     feed: renderFeed,
     materials: renderMaterials,
-    connect: renderConnect,
+    messages: renderMessages,
     profile: renderProfile,
   };
 
@@ -422,7 +421,7 @@
 
       const { data: posts } = await supabaseClient
         .from("posts")
-        .select("id, content, created_at, updated_at, author_id, profiles(full_name)")
+        .select("id, content, ai_summary, created_at, updated_at, author_id, profiles(full_name)")
         .is("group_id", null)
         .eq("school_id", mySchoolId)
         .order("created_at", { ascending: false })
@@ -442,6 +441,7 @@
           author: p.profiles ? p.profiles.full_name : "Member",
           author_id: p.author_id,
           content: p.content,
+          ai_summary: p.ai_summary,
           created_at: p.created_at,
           updated_at: p.updated_at,
         };
@@ -526,6 +526,7 @@
             '<span class="feed-school">' + timeAgo(item.created_at) + editedTag + '</span>' +
           '</div>' +
           '<p class="feed-author">' + escapeHtml(item.author) + '</p>' +
+          (item.ai_summary ? '<p class="ai-tldr">\u2728 ' + escapeHtml(item.ai_summary) + '</p>' : '') +
           '<p class="feed-text" id="post-text-' + item.id + '">' + escapeHtml(item.content) + '</p>' +
           '<div class="feed-actions">' +
             '<button type="button" class="like-btn' + (isLiked ? ' is-liked' : '') + '" data-post-id="' + item.id + '">' +
@@ -655,19 +656,29 @@
       submitBtn.disabled = true;
       submitBtn.textContent = "Posting...";
 
-      const { error } = await supabaseClient.from("posts").insert({
+      const { data: inserted, error } = await supabaseClient.from("posts").insert({
         author_id: currentUser.id,
         content: content,
         group_id: null,
         category: "general",
         school_id: mySchoolId,
-      });
+      }).select().single();
 
       submitBtn.disabled = false;
       submitBtn.textContent = "Post";
 
       if (!error) {
         textarea.value = "";
+
+        // Longer posts get an AI one-line summary — short posts don't
+        // need one, so this skips the AI call (and its cost) entirely
+        // for anything under the threshold.
+        if (content.length > 280 && inserted) {
+          await supabaseClient.functions.invoke("ai-summarize-post", {
+            body: { post_id: inserted.id },
+          });
+        }
+
         loadFeed();
       }
     });
@@ -911,24 +922,13 @@
     return wrap;
   }
 
-  // ---------- Connect ----------
+  // ---------- Messages (top-level tab) ----------
 
-  function renderConnect() {
+  let messagesPopHandler = null;
+
+  function renderMessages() {
     const wrap = document.createElement("div");
     wrap.className = "view-inner";
-
-    wrap.innerHTML =
-      '<div class="view-heading"><h2>Connect</h2><p>People from your school on uniVERSE.</p></div>' +
-      '<div id="requests-section"></div>' +
-      '<div id="connected-section"></div>' +
-      '<h3 class="connect-subheading">Suggested</h3>' +
-      '<div class="connect-list" id="suggested-list">' + skeletonHTML(3) + '</div>';
-
-    const requestsSection = wrap.querySelector("#requests-section");
-    const connectedSection = wrap.querySelector("#connected-section");
-    const suggestedList = wrap.querySelector("#suggested-list");
-
-    let currentUser = null;
 
     function escapeHtml(str) {
       const div = document.createElement("div");
@@ -936,213 +936,238 @@
       return div.innerHTML;
     }
 
-    function personCard(person, actionsHtml) {
-      const card = document.createElement("div");
-      card.className = "connect-card";
-      card.innerHTML =
-        '<div class="connect-avatar">' + (person.full_name || "?").charAt(0).toUpperCase() + '</div>' +
-        '<div class="connect-info">' +
-          '<p class="connect-name">' + escapeHtml(person.full_name) + '</p>' +
-          '<p class="connect-school">' + escapeHtml(person.school_name || "") + '</p>' +
-        '</div>' +
-        '<div class="connect-actions">' + actionsHtml + '</div>';
-      return card;
-    }
+    async function renderMessagesInbox(container) {
+      unsubscribeThreadChannel();
 
-    async function loadConnectData() {
+      container.innerHTML =
+        '<div class="view-heading"><h2>Messages</h2><p>Conversations with your connections.</p></div>' +
+        '<div id="conversations-list">' + skeletonHTML(3) + '</div>';
+
+
+      const listEl = container.querySelector("#conversations-list");
       const { data: userRes } = await supabaseClient.auth.getUser();
-      currentUser = userRes.user;
-      if (!currentUser) return;
+      const me = userRes.user;
 
-      const { data: myProfile } = await supabaseClient
-        .from("profiles")
-        .select("school_id")
-        .eq("id", currentUser.id)
-        .single();
+      const { data: rows, error } = await supabaseClient
+        .from("messages")
+        .select("id, sender_id, receiver_id, content, created_at, read_at")
+        .or("sender_id.eq." + me.id + ",receiver_id.eq." + me.id)
+        .order("created_at", { ascending: false });
 
-      const mySchoolId = myProfile ? myProfile.school_id : null;
+      if (error) {
+        listEl.innerHTML = '<p class="empty-state">Couldn\u2019t load messages right now.</p>';
+        return;
+      }
 
-      const { data: myConnections } = await supabaseClient
-        .from("connections")
-        .select("id, requester_id, receiver_id, status")
-        .or("requester_id.eq." + currentUser.id + ",receiver_id.eq." + currentUser.id);
-
-      const rows = myConnections || [];
+      // Collapse to one entry per other-person, keeping their most
+      // recent message (the query is already newest-first, so the
+      // first time we see a given person is their latest message).
+      const byPerson = {};
+      const order = [];
+      (rows || []).forEach(function (m) {
+        const otherId = m.sender_id === me.id ? m.receiver_id : m.sender_id;
+        if (!byPerson[otherId]) {
+          byPerson[otherId] = m;
+          order.push(otherId);
+        }
+      });
 
       const { data: blockedRows } = await supabaseClient
         .from("blocked_users")
         .select("blocked_id")
-        .eq("blocker_id", currentUser.id);
+        .eq("blocker_id", me.id);
       const blockedIds = new Set((blockedRows || []).map(function (r) { return r.blocked_id; }));
+      const visibleOrder = order.filter(function (id) { return !blockedIds.has(id); });
 
-      // Anyone already involved in a connection row, regardless of
-      // status, is excluded from "Suggested" — pending/accepted/declined
-      // are all shown in their own section instead of being re-suggested.
-      // Blocked people are excluded everywhere on this tab entirely.
-      const excludeIds = new Set(blockedIds);
-      const incomingRequests = []; // { connectionId, otherId }
-      const connectedIds = [];
-
-      rows.forEach(function (row) {
-        const otherId = row.requester_id === currentUser.id ? row.receiver_id : row.requester_id;
-        if (blockedIds.has(otherId)) return;
-        excludeIds.add(otherId);
-        if (row.status === "accepted") {
-          connectedIds.push(otherId);
-        } else if (row.status === "pending" && row.receiver_id === currentUser.id) {
-          incomingRequests.push({ connectionId: row.id, otherId: otherId });
-        }
-      });
-
-      // Fetch profile details for anyone we need to display: incoming
-      // requesters + accepted connections.
-      const neededIds = incomingRequests.map(function (r) { return r.otherId; }).concat(connectedIds);
-      let otherProfiles = {};
-      if (neededIds.length > 0) {
-        const { data: profilesData } = await supabaseClient
-          .from("profiles")
-          .select("id, full_name, school_name")
-          .in("id", neededIds);
-        (profilesData || []).forEach(function (p) { otherProfiles[p.id] = p; });
+      if (visibleOrder.length === 0) {
+        listEl.innerHTML = '<p class="empty-state">No conversations yet \u2014 message someone from My connections.</p>';
+        return;
       }
 
-      renderRequests(incomingRequests, otherProfiles);
-      renderConnected(connectedIds, otherProfiles);
-      loadSuggested(excludeIds, mySchoolId);
-    }
-
-    function renderRequests(incomingRequests, otherProfiles) {
-      requestsSection.innerHTML = "";
-      if (incomingRequests.length === 0) return;
-
-      const heading = document.createElement("h3");
-      heading.className = "connect-subheading";
-      heading.textContent = "Requests";
-      requestsSection.appendChild(heading);
-
-      incomingRequests.forEach(function (req) {
-        const person = otherProfiles[req.otherId];
-        if (!person) return;
-        const card = personCard(person,
-          '<button class="btn btn-primary btn-sm accept-btn">Accept</button>' +
-          '<button class="btn btn-ghost btn-sm decline-btn">Decline</button>'
-        );
-        card.querySelector(".accept-btn").addEventListener("click", function () {
-          respondToRequest(req.connectionId, "accepted");
-        });
-        card.querySelector(".decline-btn").addEventListener("click", function () {
-          respondToRequest(req.connectionId, "declined");
-        });
-        requestsSection.appendChild(card);
-      });
-    }
-
-    function renderConnected(connectedIds, otherProfiles) {
-      connectedSection.innerHTML = "";
-      if (connectedIds.length === 0) return;
-
-      const heading = document.createElement("h3");
-      heading.className = "connect-subheading";
-      heading.textContent = "Your connections";
-      connectedSection.appendChild(heading);
-
-      connectedIds.forEach(function (id) {
-        const person = otherProfiles[id];
-        if (!person) return;
-        const card = personCard(person,
-          '<span class="connected-badge">Connected</span>' +
-          '<button type="button" class="btn btn-ghost btn-sm message-btn">Message</button>' +
-          '<button type="button" class="card-more-btn" aria-label="More options">\u22ee</button>'
-        );
-        card.querySelector(".message-btn").addEventListener("click", function () {
-          pendingMessageTarget = { id: person.id, full_name: person.full_name };
-          document.querySelector('.nav-item[data-view="profile"]').click();
-        });
-        card.querySelector(".card-more-btn").addEventListener("click", function (e) {
-          openPersonMenu(e.target, person, function () { loadConnectData(); });
-        });
-        connectedSection.appendChild(card);
-      });
-    }
-
-    async function loadSuggested(excludeIds, mySchoolId) {
-      const { data, error } = await supabaseClient
+      const { data: profiles } = await supabaseClient
         .from("profiles")
-        .select("id, full_name, school_id, school_name")
-        .neq("id", currentUser.id)
-        .order("created_at", { ascending: false })
-        .limit(30);
+        .select("id, full_name, avatar_url")
+        .in("id", visibleOrder);
 
-      if (error) {
-        suggestedList.innerHTML = '<p class="empty-state">Couldn\u2019t load suggestions right now.</p>';
-        return;
-      }
+      const profileById = {};
+      (profiles || []).forEach(function (p) { profileById[p.id] = p; });
 
-      const filtered = (data || []).filter(function (p) { return !excludeIds.has(p.id); });
+      listEl.innerHTML = "";
+      visibleOrder.forEach(function (otherId) {
+        const p = profileById[otherId];
+        if (!p) return;
+        const lastMsg = byPerson[otherId];
+        const isUnread = lastMsg.receiver_id === me.id && !lastMsg.read_at;
 
-      // Same-school people surface first.
-      filtered.sort(function (a, b) {
-        const aMatch = a.school_id === mySchoolId ? 0 : 1;
-        const bMatch = b.school_id === mySchoolId ? 0 : 1;
-        return aMatch - bMatch;
-      });
+        const avatarHtml = p.avatar_url
+          ? '<img src="' + p.avatar_url + '" alt="" class="connect-avatar-img">'
+          : (p.full_name || "?").charAt(0).toUpperCase();
 
-      suggestedList.innerHTML = "";
-
-      if (filtered.length === 0) {
-        suggestedList.innerHTML = '<p class="empty-state">No new suggestions right now — check back soon.</p>';
-        return;
-      }
-
-      filtered.forEach(function (person) {
-        const sameSchool = person.school_id === mySchoolId;
-        const card = personCard(person,
-          '<button class="btn btn-ghost btn-sm connect-btn">Connect</button>'
-        );
-        if (sameSchool) {
-          const tag = document.createElement("span");
-          tag.className = "same-school-tag";
-          tag.textContent = "Same school";
-          card.querySelector(".connect-info").appendChild(tag);
-        }
-        const btn = card.querySelector(".connect-btn");
-        btn.addEventListener("click", function () {
-          sendRequest(person.id, btn);
+        const card = document.createElement("div");
+        card.className = "connect-card";
+        card.style.cursor = "pointer";
+        card.innerHTML =
+          '<div class="connect-avatar">' + avatarHtml + '</div>' +
+          '<div class="connect-info">' +
+            '<p class="connect-name">' + escapeHtml(p.full_name) + (isUnread ? ' <span class="unread-dot"></span>' : '') + '</p>' +
+            '<p class="connect-shared">' + escapeHtml(lastMsg.content.slice(0, 40)) + (lastMsg.content.length > 40 ? '\u2026' : '') + '</p>' +
+          '</div>';
+        card.addEventListener("click", function () {
+          history.pushState({ universeSubview: "#msg-thread" }, "", "#msg-thread");
+          renderMessageThread(container, p);
         });
-        suggestedList.appendChild(card);
+        listEl.appendChild(card);
       });
     }
 
-    async function sendRequest(receiverId, btn) {
-      btn.disabled = true;
-      btn.textContent = "Sending...";
+    async function renderMessageThread(container, otherProfile) {
+      container.innerHTML =
+        '<div class="subview-header">' +
+          '<a href="#" class="back-link" id="thread-back">\u2190 Back to messages</a>' +
+          '<div style="display:flex; gap:8px; align-items:center;">' +
+            '<button type="button" class="card-more-btn" id="thread-more-btn" aria-label="More options">\u22ee</button>' +
+            '<button type="button" class="subview-close" id="thread-close" aria-label="Close">\u2715</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="view-heading"><h2>' + escapeHtml(otherProfile.full_name) + '</h2></div>' +
+        '<div id="thread-messages" class="thread-messages">' + skeletonHTML(2) + '</div>' +
+        '<form class="thread-form" id="thread-form">' +
+          '<input type="text" id="thread-input" placeholder="Message ' + escapeHtml(otherProfile.full_name.split(" ")[0]) + '..." required autocomplete="off">' +
+          '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
+        '</form>';
 
-      const { error } = await supabaseClient.from("connections").insert({
-        requester_id: currentUser.id,
-        receiver_id: receiverId,
-        status: "pending",
+      container.querySelector("#thread-back").addEventListener("click", function (e) {
+        e.preventDefault();
+        history.back();
+      });
+      container.querySelector("#thread-close").addEventListener("click", function () {
+        history.back();
+      });
+      container.querySelector("#thread-more-btn").addEventListener("click", function (e) {
+        openPersonMenu(e.target, otherProfile, function () { history.back(); });
       });
 
-      if (error) {
-        btn.disabled = false;
-        btn.textContent = "Connect";
-        return;
+      const messagesEl = container.querySelector("#thread-messages");
+      const { data: userRes } = await supabaseClient.auth.getUser();
+      const me = userRes.user;
+
+      async function loadThread() {
+        const { data, error } = await supabaseClient
+          .from("messages")
+          .select("id, sender_id, receiver_id, content, created_at, read_at")
+          .or(
+            "and(sender_id.eq." + me.id + ",receiver_id.eq." + otherProfile.id + ")," +
+            "and(sender_id.eq." + otherProfile.id + ",receiver_id.eq." + me.id + ")"
+          )
+          .order("created_at", { ascending: true });
+
+        if (error) {
+          messagesEl.innerHTML = '<p class="empty-state">Couldn\u2019t load this conversation.</p>';
+          return;
+        }
+
+        if (!data || data.length === 0) {
+          messagesEl.innerHTML = '<p class="empty-state">Say hello \u2014 no messages yet.</p>';
+        } else {
+          messagesEl.innerHTML = "";
+          data.forEach(function (m) {
+            const bubble = document.createElement("div");
+            bubble.className = "thread-bubble " + (m.sender_id === me.id ? "is-mine" : "is-theirs");
+            bubble.textContent = m.content;
+            messagesEl.appendChild(bubble);
+          });
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+
+        // Mark any messages they sent me as read, now that I've opened the thread.
+        const unreadIds = (data || [])
+          .filter(function (m) { return m.receiver_id === me.id && !m.read_at; })
+          .map(function (m) { return m.id; });
+
+        if (unreadIds.length > 0) {
+          supabaseClient
+            .from("messages")
+            .update({ read_at: new Date().toISOString() })
+            .in("id", unreadIds)
+            .then(function () { refreshNotifBadge(); });
+        }
       }
 
-      btn.textContent = "Requested";
-      showToast("Request sent");
+      await loadThread();
+
+      // Real-time: listen for any new message sent TO me, then check
+      // it's actually from the person I'm currently talking to before
+      // reacting — the subscription filter can only match one column,
+      // so the sender check happens here instead of in the filter.
+      unsubscribeThreadChannel();
+      activeThreadChannel = supabaseClient
+        .channel("thread-" + otherProfile.id)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "messages",
+            filter: "receiver_id=eq." + me.id,
+          },
+          function (payload) {
+            if (payload.new.sender_id === otherProfile.id) {
+              loadThread();
+            }
+          }
+        )
+        .subscribe();
+
+      container.querySelector("#thread-form").addEventListener("submit", async function (e) {
+        e.preventDefault();
+
+        const input = container.querySelector("#thread-input");
+        const content = input.value.trim();
+        if (!content) return;
+
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+
+        const { error } = await supabaseClient.from("messages").insert({
+          sender_id: me.id,
+          receiver_id: otherProfile.id,
+          content: content,
+        });
+
+        submitBtn.disabled = false;
+
+        if (!error) {
+          input.value = "";
+          loadThread();
+        }
+      });
     }
 
-    async function respondToRequest(connectionId, status) {
-      await supabaseClient
-        .from("connections")
-        .update({ status: status })
-        .eq("id", connectionId);
+    // Back button / swipe-back / Escape: leaving a thread (hash is no
+    // longer "#msg-thread") returns to the inbox. Registered fresh each
+    // time this tab renders, with the previous handler removed first.
+    if (messagesPopHandler) window.removeEventListener("popstate", messagesPopHandler);
+    messagesPopHandler = function () {
+      if (!wrap.isConnected) return;
+      if (window.location.hash !== "#msg-thread") renderMessagesInbox(wrap);
+    };
+    window.addEventListener("popstate", messagesPopHandler);
 
-      loadConnectData();
+    // A stale sub-view hash from another tab shouldn't leak in here.
+    if (SUBVIEW_HASHES.indexOf(window.location.hash) !== -1) {
+      history.replaceState(null, "", window.location.pathname);
     }
 
-    loadConnectData();
+    // "Message" buttons elsewhere (Profile > Connect, My connections) set
+    // a pending target and switch to this tab; jump straight into that thread.
+    if (pendingMessageTarget) {
+      const target = pendingMessageTarget;
+      pendingMessageTarget = null;
+      history.pushState({ universeSubview: "#msg-thread" }, "", "#msg-thread");
+      renderMessageThread(wrap, target);
+    } else {
+      renderMessagesInbox(wrap);
+    }
 
     return wrap;
   }
@@ -1194,7 +1219,7 @@
         '<div class="profile-links">' +
           '<a href="#" class="profile-link" id="downloads-link">Downloaded</a>' +
           '<a href="#" class="profile-link" id="connections-link">My connections</a>' +
-          '<a href="#" class="profile-link" id="messages-link">Messages</a>' +
+          '<a href="#" class="profile-link" id="connect-link">Connect</a>' +
           '<a href="#" class="profile-link" id="my-groups-link">My groups</a>' +
           '<a href="#" class="profile-link" id="settings-link">Settings</a>' +
           '<a href="/login" id="logout-link" class="profile-link profile-link-danger">Log out</a>' +
@@ -1204,7 +1229,7 @@
       '<div id="settings-view" hidden></div>' +
       '<div id="downloads-view" hidden></div>' +
       '<div id="connections-view" hidden></div>' +
-      '<div id="messages-view" hidden></div>';
+      '<div id="connect-view" hidden></div>';
 
     const nameEl = wrap.querySelector("#profile-name");
     const schoolEl = wrap.querySelector("#profile-school-display");
@@ -1705,7 +1730,12 @@
         '<p class="field-hint" id="signout-everywhere-msg"></p>' +
 
         '<h3 class="connect-subheading">Blocked users</h3>' +
-        '<div id="blocked-list">' + skeletonHTML(1) + '</div>';
+        '<div id="blocked-list">' + skeletonHTML(1) + '</div>' +
+
+        '<h3 class="connect-subheading danger-heading">Danger zone</h3>' +
+        '<p class="field-hint" style="margin-bottom: 10px;">This permanently deletes your account and everything tied to it. This can\u2019t be undone.</p>' +
+        '<button type="button" class="btn btn-danger btn-sm" id="delete-account-btn">Delete my account</button>' +
+        '<p class="field-hint" id="delete-account-msg"></p>';
 
       container.querySelector("#settings-back").addEventListener("click", function (e) {
         e.preventDefault();
@@ -1858,6 +1888,39 @@
           blockedListEl.appendChild(row);
         });
       }
+
+      // Delete account
+      container.querySelector("#delete-account-btn").addEventListener("click", async function () {
+        const msgEl = container.querySelector("#delete-account-msg");
+        const btn = container.querySelector("#delete-account-btn");
+
+        if (!window.confirm("This permanently deletes your account, profile, materials, messages, and everything else tied to it. This cannot be undone. Continue?")) {
+          return;
+        }
+
+        const typed = window.prompt("Type DELETE (all caps) to confirm.");
+        if (typed !== "DELETE") {
+          msgEl.textContent = "Cancelled — nothing was deleted.";
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "Deleting...";
+        msgEl.textContent = "";
+
+        const { data, error } = await supabaseClient.functions.invoke("delete-account");
+
+        if (error || (data && data.error)) {
+          btn.disabled = false;
+          btn.textContent = "Delete my account";
+          msgEl.textContent = "Something went wrong. Please try again or message support.";
+          return;
+        }
+
+        msgEl.textContent = "Account deleted. Signing you out...";
+        await supabaseClient.auth.signOut();
+        setTimeout(function () { window.location.href = "/"; }, 1200);
+      });
     }
 
     // ---------- Downloaded ----------
@@ -2047,10 +2110,8 @@
           '</div>';
 
         card.querySelector(".message-btn").addEventListener("click", function () {
-          history.pushState({ universeSubview: "#message-thread" }, "", "#message-thread");
-          profileMain.hidden = true;
-          messagesView.hidden = false;
-          renderMessageThread(messagesView, p);
+          pendingMessageTarget = { id: p.id, full_name: p.full_name };
+          document.querySelector('.nav-item[data-view="messages"]').click();
         });
         card.querySelector(".card-more-btn").addEventListener("click", function (e) {
           openPersonMenu(e.target, p, function () { renderMyConnections(container); });
@@ -2060,233 +2121,297 @@
       });
     }
 
-    // ---------- Messages ----------
+    // ---------- Connect (reached from the Profile list) ----------
 
-    const messagesView = wrap.querySelector("#messages-view");
+    const connectView = wrap.querySelector("#connect-view");
 
-    wrap.querySelector("#messages-link").addEventListener("click", function (e) {
+    wrap.querySelector("#connect-link").addEventListener("click", function (e) {
       e.preventDefault();
-      openSubView("#messages", profileMain, messagesView, function () {
-        renderMessagesInbox(messagesView);
+      openSubView("#connect", profileMain, connectView, function () {
+        renderConnectSubview(connectView);
       });
     });
 
-    async function renderMessagesInbox(container) {
-      unsubscribeThreadChannel();
-
+    async function renderConnectSubview(container) {
       container.innerHTML =
         '<div class="subview-header">' +
-          '<a href="#" class="back-link" id="messages-back">\u2190 Back to profile</a>' +
-          '<button type="button" class="subview-close" id="messages-close" aria-label="Close">\u2715</button>' +
+          '<a href="#" class="back-link" id="connect-back">\u2190 Back to profile</a>' +
+          '<button type="button" class="subview-close" id="connect-close" aria-label="Close">\u2715</button>' +
         '</div>' +
-        '<div class="view-heading"><h2>Messages</h2><p>Conversations with your connections.</p></div>' +
-        '<div id="conversations-list">' + skeletonHTML(3) + '</div>';
+        '<div class="view-heading"><h2>Connect</h2><p>People from your school on uniVERSE.</p></div>' +
+        '<div id="requests-section"></div>' +
+        '<div id="connected-section"></div>' +
+        '<div id="ai-suggested-section"></div>' +
+        '<h3 class="connect-subheading">Suggested</h3>' +
+        '<div class="connect-list" id="suggested-list">' + skeletonHTML(3) + '</div>';
 
-      container.querySelector("#messages-back").addEventListener("click", function (e) {
-        e.preventDefault();
-        history.back();
-      });
-      container.querySelector("#messages-close").addEventListener("click", function () {
-        history.back();
-      });
+      const aiSuggestedSection = container.querySelector("#ai-suggested-section");
+      const requestsSection = container.querySelector("#requests-section");
+      const connectedSection = container.querySelector("#connected-section");
+      const suggestedList = container.querySelector("#suggested-list");
 
-      const listEl = container.querySelector("#conversations-list");
-      const { data: userRes } = await supabaseClient.auth.getUser();
-      const me = userRes.user;
+      let currentUser = null;
 
-      const { data: rows, error } = await supabaseClient
-        .from("messages")
-        .select("id, sender_id, receiver_id, content, created_at, read_at")
-        .or("sender_id.eq." + me.id + ",receiver_id.eq." + me.id)
-        .order("created_at", { ascending: false });
-
-      if (error) {
-        listEl.innerHTML = '<p class="empty-state">Couldn\u2019t load messages right now.</p>';
-        return;
+      function escapeHtml(str) {
+        const div = document.createElement("div");
+        div.textContent = str || "";
+        return div.innerHTML;
       }
 
-      // Collapse to one entry per other-person, keeping their most
-      // recent message (the query is already newest-first, so the
-      // first time we see a given person is their latest message).
-      const byPerson = {};
-      const order = [];
-      (rows || []).forEach(function (m) {
-        const otherId = m.sender_id === me.id ? m.receiver_id : m.sender_id;
-        if (!byPerson[otherId]) {
-          byPerson[otherId] = m;
-          order.push(otherId);
-        }
-      });
-
-      const { data: blockedRows } = await supabaseClient
-        .from("blocked_users")
-        .select("blocked_id")
-        .eq("blocker_id", me.id);
-      const blockedIds = new Set((blockedRows || []).map(function (r) { return r.blocked_id; }));
-      const visibleOrder = order.filter(function (id) { return !blockedIds.has(id); });
-
-      if (visibleOrder.length === 0) {
-        listEl.innerHTML = '<p class="empty-state">No conversations yet \u2014 message someone from My connections.</p>';
-        return;
-      }
-
-      const { data: profiles } = await supabaseClient
-        .from("profiles")
-        .select("id, full_name, avatar_url")
-        .in("id", visibleOrder);
-
-      const profileById = {};
-      (profiles || []).forEach(function (p) { profileById[p.id] = p; });
-
-      listEl.innerHTML = "";
-      visibleOrder.forEach(function (otherId) {
-        const p = profileById[otherId];
-        if (!p) return;
-        const lastMsg = byPerson[otherId];
-        const isUnread = lastMsg.receiver_id === me.id && !lastMsg.read_at;
-
-        const avatarHtml = p.avatar_url
-          ? '<img src="' + p.avatar_url + '" alt="" class="connect-avatar-img">'
-          : (p.full_name || "?").charAt(0).toUpperCase();
-
+      function personCard(person, actionsHtml) {
         const card = document.createElement("div");
         card.className = "connect-card";
-        card.style.cursor = "pointer";
         card.innerHTML =
-          '<div class="connect-avatar">' + avatarHtml + '</div>' +
+          '<div class="connect-avatar">' + (person.full_name || "?").charAt(0).toUpperCase() + '</div>' +
           '<div class="connect-info">' +
-            '<p class="connect-name">' + escapeHtml(p.full_name) + (isUnread ? ' <span class="unread-dot"></span>' : '') + '</p>' +
-            '<p class="connect-shared">' + escapeHtml(lastMsg.content.slice(0, 40)) + (lastMsg.content.length > 40 ? '\u2026' : '') + '</p>' +
-          '</div>';
-        card.addEventListener("click", function () {
-          history.pushState({ universeSubview: "#message-thread" }, "", "#message-thread");
-          renderMessageThread(messagesView, p);
-        });
-        listEl.appendChild(card);
-      });
-    }
-
-    async function renderMessageThread(container, otherProfile) {
-      container.innerHTML =
-        '<div class="subview-header">' +
-          '<a href="#" class="back-link" id="thread-back">\u2190 Back to messages</a>' +
-          '<div style="display:flex; gap:8px; align-items:center;">' +
-            '<button type="button" class="card-more-btn" id="thread-more-btn" aria-label="More options">\u22ee</button>' +
-            '<button type="button" class="subview-close" id="thread-close" aria-label="Close">\u2715</button>' +
+            '<p class="connect-name">' + escapeHtml(person.full_name) + '</p>' +
+            '<p class="connect-school">' + escapeHtml(person.school_name || "") + '</p>' +
           '</div>' +
-        '</div>' +
-        '<div class="view-heading"><h2>' + escapeHtml(otherProfile.full_name) + '</h2></div>' +
-        '<div id="thread-messages" class="thread-messages">' + skeletonHTML(2) + '</div>' +
-        '<form class="thread-form" id="thread-form">' +
-          '<input type="text" id="thread-input" placeholder="Message ' + escapeHtml(otherProfile.full_name.split(" ")[0]) + '..." required autocomplete="off">' +
-          '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
-        '</form>';
+          '<div class="connect-actions">' + actionsHtml + '</div>';
+        return card;
+      }
 
-      container.querySelector("#thread-back").addEventListener("click", function (e) {
-        e.preventDefault();
-        history.back();
-      });
-      container.querySelector("#thread-close").addEventListener("click", function () {
-        history.back();
-      });
-      container.querySelector("#thread-more-btn").addEventListener("click", function (e) {
-        openPersonMenu(e.target, otherProfile, function () { history.back(); });
-      });
+      async function loadConnectData() {
+        const { data: userRes } = await supabaseClient.auth.getUser();
+        currentUser = userRes.user;
+        if (!currentUser) return;
 
-      const messagesEl = container.querySelector("#thread-messages");
-      const { data: userRes } = await supabaseClient.auth.getUser();
-      const me = userRes.user;
+        const { data: myProfile } = await supabaseClient
+          .from("profiles")
+          .select("school_id")
+          .eq("id", currentUser.id)
+          .single();
 
-      async function loadThread() {
-        const { data, error } = await supabaseClient
-          .from("messages")
-          .select("id, sender_id, receiver_id, content, created_at, read_at")
-          .or(
-            "and(sender_id.eq." + me.id + ",receiver_id.eq." + otherProfile.id + ")," +
-            "and(sender_id.eq." + otherProfile.id + ",receiver_id.eq." + me.id + ")"
-          )
-          .order("created_at", { ascending: true });
+        const mySchoolId = myProfile ? myProfile.school_id : null;
 
-        if (error) {
-          messagesEl.innerHTML = '<p class="empty-state">Couldn\u2019t load this conversation.</p>';
+        const { data: myConnections } = await supabaseClient
+          .from("connections")
+          .select("id, requester_id, receiver_id, status")
+          .or("requester_id.eq." + currentUser.id + ",receiver_id.eq." + currentUser.id);
+
+        const rows = myConnections || [];
+
+        const { data: blockedRows } = await supabaseClient
+          .from("blocked_users")
+          .select("blocked_id")
+          .eq("blocker_id", currentUser.id);
+        const blockedIds = new Set((blockedRows || []).map(function (r) { return r.blocked_id; }));
+
+        // Anyone already involved in a connection row, regardless of
+        // status, is excluded from "Suggested" — pending/accepted/declined
+        // are all shown in their own section instead of being re-suggested.
+        // Blocked people are excluded everywhere on this tab entirely.
+        const excludeIds = new Set(blockedIds);
+        const incomingRequests = []; // { connectionId, otherId }
+        const connectedIds = [];
+
+        rows.forEach(function (row) {
+          const otherId = row.requester_id === currentUser.id ? row.receiver_id : row.requester_id;
+          if (blockedIds.has(otherId)) return;
+          excludeIds.add(otherId);
+          if (row.status === "accepted") {
+            connectedIds.push(otherId);
+          } else if (row.status === "pending" && row.receiver_id === currentUser.id) {
+            incomingRequests.push({ connectionId: row.id, otherId: otherId });
+          }
+        });
+
+        // Fetch profile details for anyone we need to display: incoming
+        // requesters + accepted connections.
+        const neededIds = incomingRequests.map(function (r) { return r.otherId; }).concat(connectedIds);
+        let otherProfiles = {};
+        if (neededIds.length > 0) {
+          const { data: profilesData } = await supabaseClient
+            .from("profiles")
+            .select("id, full_name, school_name")
+            .in("id", neededIds);
+          (profilesData || []).forEach(function (p) { otherProfiles[p.id] = p; });
+        }
+
+        renderRequests(incomingRequests, otherProfiles);
+        renderConnected(connectedIds, otherProfiles);
+        loadSuggested(excludeIds, mySchoolId);
+        loadAiSuggested(excludeIds);
+      }
+
+      async function loadAiSuggested(excludeIds) {
+        const { data, error } = await supabaseClient.functions.invoke("ai-match");
+
+        if (error || !data || !data.matches || data.matches.length === 0) {
+          aiSuggestedSection.innerHTML = "";
           return;
         }
 
-        if (!data || data.length === 0) {
-          messagesEl.innerHTML = '<p class="empty-state">Say hello \u2014 no messages yet.</p>';
-        } else {
-          messagesEl.innerHTML = "";
-          data.forEach(function (m) {
-            const bubble = document.createElement("div");
-            bubble.className = "thread-bubble " + (m.sender_id === me.id ? "is-mine" : "is-theirs");
-            bubble.textContent = m.content;
-            messagesEl.appendChild(bubble);
-          });
-          messagesEl.scrollTop = messagesEl.scrollHeight;
-        }
-
-        // Mark any messages they sent me as read, now that I've opened the thread.
-        const unreadIds = (data || [])
-          .filter(function (m) { return m.receiver_id === me.id && !m.read_at; })
-          .map(function (m) { return m.id; });
-
-        if (unreadIds.length > 0) {
-          supabaseClient
-            .from("messages")
-            .update({ read_at: new Date().toISOString() })
-            .in("id", unreadIds)
-            .then(function () { refreshNotifBadge(); });
-        }
-      }
-
-      await loadThread();
-
-      // Real-time: listen for any new message sent TO me, then check
-      // it's actually from the person I'm currently talking to before
-      // reacting — the subscription filter can only match one column,
-      // so the sender check happens here instead of in the filter.
-      unsubscribeThreadChannel();
-      activeThreadChannel = supabaseClient
-        .channel("thread-" + otherProfile.id)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "messages",
-            filter: "receiver_id=eq." + me.id,
-          },
-          function (payload) {
-            if (payload.new.sender_id === otherProfile.id) {
-              loadThread();
-            }
-          }
-        )
-        .subscribe();
-
-      container.querySelector("#thread-form").addEventListener("submit", async function (e) {
-        e.preventDefault();
-
-        const input = container.querySelector("#thread-input");
-        const content = input.value.trim();
-        if (!content) return;
-
-        const submitBtn = e.target.querySelector('button[type="submit"]');
-        submitBtn.disabled = true;
-
-        const { error } = await supabaseClient.from("messages").insert({
-          sender_id: me.id,
-          receiver_id: otherProfile.id,
-          content: content,
+        const visible = data.matches.filter(function (m) {
+          return m.profile && !excludeIds.has(m.profile.id);
         });
 
-        submitBtn.disabled = false;
-
-        if (!error) {
-          input.value = "";
-          loadThread();
+        if (visible.length === 0) {
+          aiSuggestedSection.innerHTML = "";
+          return;
         }
+
+        aiSuggestedSection.innerHTML = "";
+        const heading = document.createElement("h3");
+        heading.className = "connect-subheading";
+        heading.textContent = "AI suggested for you";
+        aiSuggestedSection.appendChild(heading);
+
+        visible.slice(0, 5).forEach(function (m) {
+          const card = personCard(m.profile, '<button class="btn btn-ghost btn-sm connect-btn">Connect</button>');
+          const reasonEl = document.createElement("p");
+          reasonEl.className = "ai-match-reason";
+          reasonEl.textContent = "\u2728 " + m.reason;
+          card.querySelector(".connect-info").appendChild(reasonEl);
+
+          const btn = card.querySelector(".connect-btn");
+          btn.addEventListener("click", function () {
+            sendRequest(m.profile.id, btn);
+          });
+          aiSuggestedSection.appendChild(card);
+        });
+      }
+
+      function renderRequests(incomingRequests, otherProfiles) {
+        requestsSection.innerHTML = "";
+        if (incomingRequests.length === 0) return;
+
+        const heading = document.createElement("h3");
+        heading.className = "connect-subheading";
+        heading.textContent = "Requests";
+        requestsSection.appendChild(heading);
+
+        incomingRequests.forEach(function (req) {
+          const person = otherProfiles[req.otherId];
+          if (!person) return;
+          const card = personCard(person,
+            '<button class="btn btn-primary btn-sm accept-btn">Accept</button>' +
+            '<button class="btn btn-ghost btn-sm decline-btn">Decline</button>'
+          );
+          card.querySelector(".accept-btn").addEventListener("click", function () {
+            respondToRequest(req.connectionId, "accepted");
+          });
+          card.querySelector(".decline-btn").addEventListener("click", function () {
+            respondToRequest(req.connectionId, "declined");
+          });
+          requestsSection.appendChild(card);
+        });
+      }
+
+      function renderConnected(connectedIds, otherProfiles) {
+        connectedSection.innerHTML = "";
+        if (connectedIds.length === 0) return;
+
+        const heading = document.createElement("h3");
+        heading.className = "connect-subheading";
+        heading.textContent = "Your connections";
+        connectedSection.appendChild(heading);
+
+        connectedIds.forEach(function (id) {
+          const person = otherProfiles[id];
+          if (!person) return;
+          const card = personCard(person,
+            '<span class="connected-badge">Connected</span>' +
+            '<button type="button" class="btn btn-ghost btn-sm message-btn">Message</button>' +
+            '<button type="button" class="card-more-btn" aria-label="More options">\u22ee</button>'
+          );
+          card.querySelector(".message-btn").addEventListener("click", function () {
+            pendingMessageTarget = { id: person.id, full_name: person.full_name };
+            document.querySelector('.nav-item[data-view="messages"]').click();
+          });
+          card.querySelector(".card-more-btn").addEventListener("click", function (e) {
+            openPersonMenu(e.target, person, function () { loadConnectData(); });
+          });
+          connectedSection.appendChild(card);
+        });
+      }
+
+      async function loadSuggested(excludeIds, mySchoolId) {
+        const { data, error } = await supabaseClient
+          .from("profiles")
+          .select("id, full_name, school_id, school_name")
+          .neq("id", currentUser.id)
+          .order("created_at", { ascending: false })
+          .limit(30);
+
+        if (error) {
+          suggestedList.innerHTML = '<p class="empty-state">Couldn\u2019t load suggestions right now.</p>';
+          return;
+        }
+
+        const filtered = (data || []).filter(function (p) { return !excludeIds.has(p.id); });
+
+        // Same-school people surface first.
+        filtered.sort(function (a, b) {
+          const aMatch = a.school_id === mySchoolId ? 0 : 1;
+          const bMatch = b.school_id === mySchoolId ? 0 : 1;
+          return aMatch - bMatch;
+        });
+
+        suggestedList.innerHTML = "";
+
+        if (filtered.length === 0) {
+          suggestedList.innerHTML = '<p class="empty-state">No new suggestions right now — check back soon.</p>';
+          return;
+        }
+
+        filtered.forEach(function (person) {
+          const sameSchool = person.school_id === mySchoolId;
+          const card = personCard(person,
+            '<button class="btn btn-ghost btn-sm connect-btn">Connect</button>'
+          );
+          if (sameSchool) {
+            const tag = document.createElement("span");
+            tag.className = "same-school-tag";
+            tag.textContent = "Same school";
+            card.querySelector(".connect-info").appendChild(tag);
+          }
+          const btn = card.querySelector(".connect-btn");
+          btn.addEventListener("click", function () {
+            sendRequest(person.id, btn);
+          });
+          suggestedList.appendChild(card);
+        });
+      }
+
+      async function sendRequest(receiverId, btn) {
+        btn.disabled = true;
+        btn.textContent = "Sending...";
+
+        const { error } = await supabaseClient.from("connections").insert({
+          requester_id: currentUser.id,
+          receiver_id: receiverId,
+          status: "pending",
+        });
+
+        if (error) {
+          btn.disabled = false;
+          btn.textContent = "Connect";
+          return;
+        }
+
+        btn.textContent = "Requested";
+        showToast("Request sent");
+      }
+
+      async function respondToRequest(connectionId, status) {
+        await supabaseClient
+          .from("connections")
+          .update({ status: status })
+          .eq("id", connectionId);
+
+        loadConnectData();
+      }
+
+      container.querySelector("#connect-back").addEventListener("click", function (e) {
+        e.preventDefault();
+        history.back();
       });
+      container.querySelector("#connect-close").addEventListener("click", function () {
+        history.back();
+      });
+
+      loadConnectData();
     }
 
     // If Profile is opened while a sub-view hash is already in the URL
@@ -2295,17 +2420,6 @@
     // it would immediately wipe out the hash that check pushes.
     if (SUBVIEW_HASHES.indexOf(window.location.hash) !== -1 && !pendingMessageTarget) {
       history.replaceState(null, "", window.location.pathname);
-    }
-
-    // If a "Message" button elsewhere (Connect tab, My Connections) set
-    // a pending target, jump straight into that thread instead of the
-    // inbox list — this is how Profile hands off across tabs.
-    if (pendingMessageTarget) {
-      const target = pendingMessageTarget;
-      pendingMessageTarget = null;
-      openSubView("#message-thread", profileMain, messagesView, function () {
-        renderMessageThread(messagesView, target);
-      });
     }
 
     // One popstate handler covers every sub-view above — registered
@@ -2317,7 +2431,7 @@
       settings: { el: settingsView },
       downloads: { el: downloadsView },
       connections: { el: connectionsView },
-      messages: { el: messagesView },
+      connect: { el: connectView },
     });
 
     return wrap;
